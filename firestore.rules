@@ -1,0 +1,42 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+
+    // Validation Blueprint for seoReport
+    function isValidSeoReport(data) {
+      return data.keys().hasAll(['userId', 'url', 'title', 'description', 'canonical', 'robotsTag', 'xRobotsTag', 'createdAt', 'headings', 'links', 'images', 'schema', 'social', 'advanced']) &&
+             data.userId == request.auth.uid &&
+             data.url is string && data.url.size() <= 2048 &&
+             data.createdAt is number && data.createdAt == request.time.toMillis();
+    }
+
+    // Collections
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow create: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    isValidSeoReport(incoming());
+                    
+      allow delete: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    existing().userId == request.auth.uid;
+                    
+      // No updates needed for immutable reports, but if needed, we'd add allow update
+    }
+  }
+}

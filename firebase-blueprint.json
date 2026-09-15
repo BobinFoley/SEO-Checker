@@ -1,0 +1,26 @@
+{
+  "entities": {
+    "seoReport": {
+      "title": "SEO Report",
+      "description": "An analyzed SEO report for a specific URL.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "url": { "type": "string", "maxLength": 2048 },
+        "title": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "canonical": { "type": "string", "maxLength": 2048 },
+        "robotsTag": { "type": "string", "maxLength": 500 },
+        "xRobotsTag": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["userId", "url", "createdAt", "title", "description", "canonical", "robotsTag", "xRobotsTag"]
+    }
+  },
+  "firestore": {
+    "reports/{reportId}": {
+      "schema": "seoReport",
+      "description": "Stored SEO reports created by users."
+    }
+  }
+}
