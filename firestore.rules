@@ -17,6 +17,25 @@ service cloud.firestore {
     function isVerifiedUser() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'bob@micromanagedmedia.com';
+    }
+
+    // Validation Blueprint for userLead (synchronized with firebase-blueprint.json)
+    function isValidUserLead(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'auditCount', 'lastAuditedUrl', 'createdAt', 'lastAuditAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'auditCount', 'lastAuditedUrl', 'createdAt', 'lastAuditAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
+        (data.email == request.auth.token.email || isAdmin()) &&
+        data.displayName is string && data.displayName.size() <= 160 &&
+        data.auditCount is int && data.auditCount >= 0 && data.auditCount <= 100000 &&
+        data.lastAuditedUrl is string && data.lastAuditedUrl.size() <= 2048;
+    }
 
     // Validation Blueprint for seoReport (synchronized with firebase-blueprint.json)
     function isValidHeadingCounts(hc) {
@@ -138,6 +157,36 @@ service cloud.firestore {
         data.isSPA is bool &&
         data.score is int && data.score >= 0 && data.score <= 100 &&
         data.createdAt == request.time;
+    }
+
+    // Verified User Leads — PII strictly isolated to owner or verified admin
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+                    isValidId(userId) &&
+                    request.auth.uid == userId &&
+                    isValidUserLead(incoming(), userId) &&
+                    incoming().createdAt == request.time &&
+                    incoming().lastAuditAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+                    isValidId(userId) &&
+                    isValidUserLead(incoming(), userId) &&
+                    incoming().uid == existing().uid &&
+                    incoming().email == existing().email &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().lastAuditAt == request.time &&
+                    (
+                      isAdmin() ||
+                      (
+                        request.auth.uid == userId &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'auditCount', 'lastAuditedUrl', 'lastAuditAt'])
+                      )
+                    );
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // Saved SEO Reports — strictly private to owner, immutable once created

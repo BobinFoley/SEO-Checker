@@ -1,30 +1,36 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
-import { History, LogOut } from 'lucide-react';
+import { History, LogOut, Users } from 'lucide-react';
 import type { AuditTab } from '../types/seo';
 
 interface HeaderProps {
   user: User | null;
+  isAdmin: boolean;
   authReady: boolean;
   hasReport: boolean;
   savedCount: number;
+  leadsCount: number;
   activeTab: AuditTab;
   onResetWorkspace: () => void;
   onSelectTab: (tab: AuditTab) => void;
   onToggleHistory: () => void;
+  onToggleLeads: () => void;
   onLogin: () => void;
   onLogout: () => void;
 }
 
 export function Header({
   user,
+  isAdmin,
   authReady,
   hasReport,
   savedCount,
+  leadsCount,
   activeTab,
   onResetWorkspace,
   onSelectTab,
   onToggleHistory,
+  onToggleLeads,
   onLogin,
   onLogout,
 }: HeaderProps) {
@@ -99,6 +105,15 @@ export function Header({
           >
             Saved Reports{user && savedCount > 0 ? ` (${savedCount})` : ''}
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onToggleLeads}
+              className="whitespace-nowrap shrink-0 py-1 text-teal-700 hover:text-teal-900 transition-colors cursor-pointer"
+            >
+              Leads{leadsCount > 0 ? ` (${leadsCount})` : ''}
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: Single primary action or compact user menu */}
@@ -107,10 +122,21 @@ export function Header({
             <div className="h-9 w-28 rounded-lg bg-slate-100 animate-pulse" aria-hidden="true" />
           ) : user ? (
             <div className="flex items-center gap-2.5">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={onToggleLeads}
+                  className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-teal-200 text-xs font-medium text-teal-700 hover:bg-teal-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Open verified leads"
+                >
+                  <Users className="w-4 h-4" />
+                  <span className="tabular-nums">{leadsCount}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleHistory}
-                className="md:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 aria-label="Open saved reports"
               >
                 <History className="w-4 h-4" />

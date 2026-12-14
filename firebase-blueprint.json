@@ -64,12 +64,39 @@
         "score",
         "createdAt"
       ]
+    },
+    "userLead": {
+      "title": "Verified User Lead",
+      "description": "Verified account profile and audit activity captured when a user signs in and runs audits.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "auditCount": { "type": "number" },
+        "lastAuditedUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastAuditAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "auditCount",
+        "lastAuditedUrl",
+        "createdAt",
+        "lastAuditAt"
+      ]
     }
   },
   "firestore": {
     "reports/{reportId}": {
       "schema": "seoReport",
       "description": "Immutable SEO audit reports owned by individual authenticated users."
+    },
+    "users/{userId}": {
+      "schema": "userLead",
+      "description": "Private verified user lead profiles readable only by the user or verified admin."
     }
   }
 }

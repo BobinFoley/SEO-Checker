@@ -1,22 +1,27 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
+  increment,
   limit,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { SeoData, SeoReport } from '../types/seo';
 import { analyzeSeoScore, normalizeSeoData } from './seoScore';
+
+export const ADMIN_EMAIL = 'bob@micromanagedmedia.com';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -46,6 +51,25 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export interface UserLead {
+  uid: string;
+  email: string;
+  displayName: string;
+  auditCount: number;
+  lastAuditedUrl: string;
+  createdAt: number;
+  lastAuditAt: number;
+}
+
+export function isAdminUser(user: User | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      user.email &&
+      user.email.toLowerCase() === ADMIN_EMAIL
+  );
 }
 
 export function handleFirestoreError(
@@ -115,10 +139,6 @@ function sanitizeStringMap(
   return out;
 }
 
-/**
- * Produces a Firestore-safe, blueprint-compliant payload with strict volumetric bounds
- * and zero nested arrays (synchronized verbatim with firebase-blueprint.json and firestore.rules).
- */
 export function buildFirestoreReportPayload(userId: string, data: SeoData) {
   const breakdown = analyzeSeoScore(data);
 
@@ -212,6 +232,65 @@ export function buildFirestoreReportPayload(userId: string, data: SeoData) {
     score: Math.max(0, Math.min(100, Math.round(breakdown.total))),
     createdAt: serverTimestamp(),
   };
+}
+
+export async function recordUserLeadActivity(user: User, auditedUrl?: string): Promise<void> {
+  if (!user.emailVerified || !user.email) return;
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const displayName = trimString(user.displayName || '', 160);
+  const cleanUrl = trimString(auditedUrl || '', 2048);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (!existingSnap.exists()) {
+      await setDoc(ref, {
+        uid: trimString(user.uid, 128),
+        email: trimString(user.email, 320),
+        displayName,
+        auditCount: cleanUrl ? 1 : 0,
+        lastAuditedUrl: cleanUrl,
+        createdAt: serverTimestamp(),
+        lastAuditAt: serverTimestamp(),
+      });
+    } else if (cleanUrl) {
+      await updateDoc(ref, {
+        displayName,
+        auditCount: increment(1),
+        lastAuditedUrl: cleanUrl,
+        lastAuditAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchAllUserLeads(): Promise<UserLead[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(200));
+    const snapshot = await getDocs(q);
+    const leads: UserLead[] = [];
+    snapshot.forEach((docSnap) => {
+      const raw = docSnap.data() as Record<string, unknown>;
+      const toMs = (val: unknown) =>
+        val instanceof Timestamp ? val.toMillis() : typeof val === 'number' ? val : Date.now();
+      leads.push({
+        uid: typeof raw.uid === 'string' ? raw.uid : docSnap.id,
+        email: typeof raw.email === 'string' ? raw.email : '',
+        displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+        auditCount: typeof raw.auditCount === 'number' ? raw.auditCount : 0,
+        lastAuditedUrl: typeof raw.lastAuditedUrl === 'string' ? raw.lastAuditedUrl : '',
+        createdAt: toMs(raw.createdAt),
+        lastAuditAt: toMs(raw.lastAuditAt),
+      });
+    });
+    leads.sort((a, b) => b.lastAuditAt - a.lastAuditAt);
+    return leads;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 export async function fetchUserReports(userId: string): Promise<SeoReport[]> {

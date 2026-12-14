@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Check,
   ClipboardList,
@@ -22,16 +23,21 @@ import {
   Save,
   Settings,
   Share2,
+  ShieldCheck,
 } from 'lucide-react';
 import type { AuditTab, SeoData, SeoReport } from './types/seo';
 import {
   auth,
   deleteUserReport,
+  fetchAllUserLeads,
   fetchUserReports,
+  isAdminUser,
+  recordUserLeadActivity,
   saveUserReport,
   signInWithGoogle,
   signOutUser,
   testFirestoreConnection,
+  type UserLead,
 } from './lib/firebase';
 import { analyzeSeoScore, getHostname, normalizeSeoData } from './lib/seoScore';
 import { downloadMarkdownReport } from './lib/exportReport';
@@ -40,6 +46,7 @@ import { UrlAuditBar } from './components/UrlAuditBar';
 import { EmptyState } from './components/EmptyState';
 import { LoadingSkeleton } from './components/LoadingSkeleton';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { LeadsDrawer } from './components/LeadsDrawer';
 import { OverviewTab } from './components/OverviewTab';
 import { ActionPlanTab } from './components/ActionPlanTab';
 import { HeadingsTab } from './components/HeadingsTab';
@@ -64,34 +71,29 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [urlInput, setUrlInput] = useState('');
+  const [pendingAuditUrl, setPendingAuditUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<SeoData | null>(null);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState<AuditTab>('Overview');
+  const [remainingAudits, setRemainingAudits] = useState<number | null>(null);
 
   const [savedReports, setSavedReports] = useState<SeoReport[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+
+  const [leads, setLeads] = useState<UserLead[]>([]);
+  const [leadsLoading, setLeadsLoading] = useState(false);
+  const [showLeads, setShowLeads] = useState(false);
+
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle');
   const [statusNotice, setStatusNotice] = useState('');
 
-  useEffect(() => {
-    void testFirestoreConnection();
+  const pendingUrlRef = useRef<string | null>(null);
+  const isAdmin = isAdminUser(user);
 
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-      if (currentUser) {
-        void loadHistory(currentUser.uid);
-      } else {
-        setSavedReports([]);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const loadHistory = async (userId: string) => {
+  const loadHistory = useCallback(async (userId: string) => {
     setHistoryLoading(true);
     try {
       const reports = await fetchUserReports(userId);
@@ -101,7 +103,99 @@ export default function App() {
     } finally {
       setHistoryLoading(false);
     }
-  };
+  }, []);
+
+  const loadLeads = useCallback(async () => {
+    setLeadsLoading(true);
+    try {
+      const allLeads = await fetchAllUserLeads();
+      setLeads(allLeads);
+    } catch {
+      setStatusNotice('Could not load verified leads list.');
+    } finally {
+      setLeadsLoading(false);
+    }
+  }, []);
+
+  const executeAnalyze = useCallback(async (activeUser: User, targetUrl: string) => {
+    setLoading(true);
+    setError('');
+    setStatusNotice('');
+    setSaveStatus('idle');
+
+    try {
+      const idToken = await activeUser.getIdToken();
+      const response = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ url: targetUrl }),
+      });
+
+      const remainingHeader = response.headers.get('X-RateLimit-Remaining');
+      if (remainingHeader !== null && !Number.isNaN(Number(remainingHeader))) {
+        setRemainingAudits(Number(remainingHeader));
+      }
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          typeof payload.error === 'string'
+            ? payload.error
+            : 'Unable to analyze that URL. Verify the address and try again.'
+        );
+      }
+
+      const normalized = normalizeSeoData(payload);
+      setData(normalized);
+      setUrlInput(normalized.finalUrl);
+      setActiveTab('Overview');
+
+      // Record verified lead activity & increment audit count in background
+      void recordUserLeadActivity(activeUser, normalized.finalUrl).catch(() => {
+        // non-blocking telemetry
+      });
+    } catch (err) {
+      setData(null);
+      setError(err instanceof Error ? err.message : 'An unexpected error occurred.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void testFirestoreConnection();
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+      if (currentUser) {
+        void loadHistory(currentUser.uid);
+        void recordUserLeadActivity(currentUser).catch(() => {
+          // non-blocking lead registration
+        });
+        if (isAdminUser(currentUser)) {
+          void loadLeads();
+        } else {
+          setLeads([]);
+        }
+
+        if (pendingUrlRef.current) {
+          const queued = pendingUrlRef.current;
+          pendingUrlRef.current = null;
+          setPendingAuditUrl(null);
+          void executeAnalyze(currentUser, queued);
+        }
+      } else {
+        setSavedReports([]);
+        setLeads([]);
+        setRemainingAudits(null);
+      }
+    });
+    return () => unsubscribe();
+  }, [executeAnalyze, loadHistory, loadLeads]);
 
   const handleLogin = async () => {
     setStatusNotice('');
@@ -118,44 +212,29 @@ export default function App() {
   const handleLogout = async () => {
     await signOutUser();
     setShowHistory(false);
+    setShowLeads(false);
     setSaveStatus('idle');
+    setPendingAuditUrl(null);
+    pendingUrlRef.current = null;
   };
 
   const handleAnalyze = async (urlOverride?: string) => {
     const target = (urlOverride ?? urlInput).trim();
     if (!target) return;
 
-    setLoading(true);
-    setError('');
-    setStatusNotice('');
-    setSaveStatus('idle');
-
-    try {
-      const response = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: target }),
-      });
-
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          typeof payload.error === 'string'
-            ? payload.error
-            : 'Unable to analyze that URL. Verify the address and try again.'
-        );
-      }
-
-      const normalized = normalizeSeoData(payload);
-      setData(normalized);
-      setUrlInput(normalized.finalUrl);
-      setActiveTab('Overview');
-    } catch (err) {
-      setData(null);
-      setError(err instanceof Error ? err.message : 'An unexpected error occurred.');
-    } finally {
-      setLoading(false);
+    if (!user) {
+      pendingUrlRef.current = target;
+      setPendingAuditUrl(target);
+      setError('');
+      return;
     }
+
+    if (!user.emailVerified) {
+      setError('A verified Google email address is required to run SEO audits.');
+      return;
+    }
+
+    await executeAnalyze(user, target);
   };
 
   const handleSaveReport = async () => {
@@ -214,17 +293,28 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <Header
         user={user}
+        isAdmin={isAdmin}
         authReady={authReady}
         hasReport={Boolean(data)}
         savedCount={savedReports.length}
+        leadsCount={leads.length}
         activeTab={activeTab}
         onResetWorkspace={() => {
           setData(null);
           setError('');
+          setPendingAuditUrl(null);
+          pendingUrlRef.current = null;
           setActiveTab('Overview');
         }}
         onSelectTab={setActiveTab}
         onToggleHistory={() => setShowHistory((v) => !v)}
+        onToggleLeads={() => {
+          setShowLeads((v) => {
+            const next = !v;
+            if (next) void loadLeads();
+            return next;
+          });
+        }}
         onLogin={handleLogin}
         onLogout={handleLogout}
       />
@@ -236,6 +326,46 @@ export default function App() {
           onChange={setUrlInput}
           onSubmit={handleAnalyze}
         />
+
+        {pendingAuditUrl && !user && (
+          <div className="p-5 rounded-xl border border-teal-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Verify with Google to run your free audit
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Quick one-click verification keeps automated bots off our crawler and unlocks your
+                  full Action Plan for{' '}
+                  <span className="font-mono text-slate-900 break-all">{pendingAuditUrl}</span>.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingAuditUrl(null);
+                  pendingUrlRef.current = null;
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleLogin}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Continue with Google
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {statusNotice && (
           <div className="px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-900 flex items-center justify-between gap-4 no-print">
@@ -271,7 +401,7 @@ export default function App() {
             {/* Report Header Bar */}
             <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs text-slate-500 font-mono">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 font-mono">
                   <span>{getHostname(data.finalUrl)}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">HTTP {data.httpStatus}</span>
@@ -284,6 +414,14 @@ export default function App() {
                       minute: '2-digit',
                     })}
                   </span>
+                  {remainingAudits !== null && remainingAudits <= 3 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-amber-700 tabular-nums">
+                        {remainingAudits} audit{remainingAudits === 1 ? '' : 's'} left in window
+                      </span>
+                    </>
+                  )}
                 </div>
                 <h1 className="mt-1 font-display text-lg font-bold text-slate-900 truncate">
                   {data.title !== 'Missing' ? data.title : data.finalUrl}
@@ -449,7 +587,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-auto no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <span>Get Calls AI SEO Checker</span>
-          <span>Live HTML crawl diagnostics · Sign in with Google to save audit history</span>
+          <span>Verified Google sign-in required · Up to 10 audits per 15 min (30/day)</span>
         </div>
       </footer>
 
@@ -461,6 +599,15 @@ export default function App() {
         onSelect={handleSelectSavedReport}
         onDelete={handleDeleteReport}
       />
+
+      {isAdmin && (
+        <LeadsDrawer
+          open={showLeads}
+          leads={leads}
+          loading={leadsLoading}
+          onClose={() => setShowLeads(false)}
+        />
+      )}
     </div>
   );
 }
