@@ -2,25 +2,74 @@
   "entities": {
     "seoReport": {
       "title": "SEO Report",
-      "description": "An analyzed SEO report for a specific URL.",
+      "description": "A point-in-time technical SEO audit snapshot saved by a signed-in user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
         "url": { "type": "string", "maxLength": 2048 },
+        "finalUrl": { "type": "string", "maxLength": 2048 },
+        "httpStatus": { "type": "number" },
+        "responseTimeMs": { "type": "number" },
+        "htmlSizeBytes": { "type": "number" },
+        "redirectCount": { "type": "number" },
+        "isHttps": { "type": "boolean" },
         "title": { "type": "string", "maxLength": 1000 },
         "description": { "type": "string", "maxLength": 2000 },
         "canonical": { "type": "string", "maxLength": 2048 },
         "robotsTag": { "type": "string", "maxLength": 500 },
         "xRobotsTag": { "type": "string", "maxLength": 500 },
-        "createdAt": { "type": "number" }
+        "isIndexable": { "type": "boolean" },
+        "headings": { "type": "array", "description": "Bounded list of extracted headings (max 100)." },
+        "headingCounts": { "type": "object", "description": "Heading counts per level h1-h6." },
+        "links": { "type": "object", "description": "Link totals and bounded link sample (max 60)." },
+        "images": { "type": "object", "description": "Image totals and bounded image sample (max 50)." },
+        "content": { "type": "object", "description": "Word count, reading time, text/HTML ratio, and top keywords (max 15)." },
+        "schema": { "type": "array", "description": "Detected JSON-LD summaries (max 20 flat objects)." },
+        "schemaTypes": { "type": "array", "description": "Detected JSON-LD @type names (max 30)." },
+        "schemaCount": { "type": "number" },
+        "schemaErrors": { "type": "number" },
+        "social": { "type": "object", "description": "OpenGraph and Twitter Card key-value maps (max 20 entries each)." },
+        "advanced": { "type": "object", "description": "Technical metadata including lang, charset, viewport, favicon, themeColor, hreflangCount, robots.txt, and sitemap.xml." },
+        "isSPA": { "type": "boolean" },
+        "score": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set at creation." }
       },
-      "required": ["userId", "url", "createdAt", "title", "description", "canonical", "robotsTag", "xRobotsTag"]
+      "required": [
+        "userId",
+        "url",
+        "finalUrl",
+        "httpStatus",
+        "responseTimeMs",
+        "htmlSizeBytes",
+        "redirectCount",
+        "isHttps",
+        "title",
+        "description",
+        "canonical",
+        "robotsTag",
+        "xRobotsTag",
+        "isIndexable",
+        "headings",
+        "headingCounts",
+        "links",
+        "images",
+        "content",
+        "schema",
+        "schemaTypes",
+        "schemaCount",
+        "schemaErrors",
+        "social",
+        "advanced",
+        "isSPA",
+        "score",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "reports/{reportId}": {
       "schema": "seoReport",
-      "description": "Stored SEO reports created by users."
+      "description": "Immutable SEO audit reports owned by individual authenticated users."
     }
   }
 }

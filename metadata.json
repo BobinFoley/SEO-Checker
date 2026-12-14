@@ -1,6 +1,8 @@
 {
   "name": "Get Calls AI SEO Checker",
-  "description": "An application built with Google AI Studio.",
+  "description": "Check the SEO of your website url. An application built with Google AI Studio.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

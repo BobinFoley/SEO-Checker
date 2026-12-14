@@ -2,41 +2,158 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 1. Global Safety Net
+    // 1. Global Safety Net — default deny
     match /{document=**} {
       allow read, write: if false;
     }
 
     // Primitive Helpers
-    function isValidId(id) { 
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
     function isSignedIn() { return request.auth != null; }
-
-    // Validation Blueprint for seoReport
-    function isValidSeoReport(data) {
-      return data.keys().hasAll(['userId', 'url', 'title', 'description', 'canonical', 'robotsTag', 'xRobotsTag', 'createdAt', 'headings', 'links', 'images', 'schema', 'social', 'advanced']) &&
-             data.userId == request.auth.uid &&
-             data.url is string && data.url.size() <= 2048 &&
-             data.createdAt is number && data.createdAt == request.time.toMillis();
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Collections
+    // Validation Blueprint for seoReport (synchronized with firebase-blueprint.json)
+    function isValidHeadingCounts(hc) {
+      return hc is map &&
+        hc.keys().hasAll(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) &&
+        hc.keys().hasOnly(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) &&
+        hc.h1 is int && hc.h1 >= 0 &&
+        hc.h2 is int && hc.h2 >= 0 &&
+        hc.h3 is int && hc.h3 >= 0 &&
+        hc.h4 is int && hc.h4 >= 0 &&
+        hc.h5 is int && hc.h5 >= 0 &&
+        hc.h6 is int && hc.h6 >= 0;
+    }
+
+    function isValidLinks(links) {
+      return links is map &&
+        links.keys().hasAll(['total', 'internal', 'external', 'nofollow', 'emptyAnchor', 'items']) &&
+        links.keys().hasOnly(['total', 'internal', 'external', 'nofollow', 'emptyAnchor', 'items']) &&
+        links.total is int && links.total >= 0 &&
+        links.internal is int && links.internal >= 0 &&
+        links.external is int && links.external >= 0 &&
+        links.nofollow is int && links.nofollow >= 0 &&
+        links.emptyAnchor is int && links.emptyAnchor >= 0 &&
+        links.items is list && links.items.size() <= 60 &&
+        (links.items.size() == 0 || (links.items[0] is map && links.items[0].href is string));
+    }
+
+    function isValidImages(images) {
+      return images is map &&
+        images.keys().hasAll(['total', 'missingAlt', 'emptyAlt', 'missingDimensions', 'lazyLoaded', 'items']) &&
+        images.keys().hasOnly(['total', 'missingAlt', 'emptyAlt', 'missingDimensions', 'lazyLoaded', 'items']) &&
+        images.total is int && images.total >= 0 &&
+        images.missingAlt is int && images.missingAlt >= 0 &&
+        images.emptyAlt is int && images.emptyAlt >= 0 &&
+        images.missingDimensions is int && images.missingDimensions >= 0 &&
+        images.lazyLoaded is int && images.lazyLoaded >= 0 &&
+        images.items is list && images.items.size() <= 50 &&
+        (images.items.size() == 0 || (images.items[0] is map && images.items[0].src is string));
+    }
+
+    function isValidContent(content) {
+      return content is map &&
+        content.keys().hasAll(['wordCount', 'readingTimeMin', 'textHtmlRatio', 'topKeywords']) &&
+        content.keys().hasOnly(['wordCount', 'readingTimeMin', 'textHtmlRatio', 'topKeywords']) &&
+        content.wordCount is int && content.wordCount >= 0 &&
+        content.readingTimeMin is int && content.readingTimeMin >= 0 &&
+        content.textHtmlRatio is number && content.textHtmlRatio >= 0 && content.textHtmlRatio <= 100 &&
+        content.topKeywords is list && content.topKeywords.size() <= 15 &&
+        (content.topKeywords.size() == 0 || (content.topKeywords[0] is map && content.topKeywords[0].word is string));
+    }
+
+    function isValidSocial(social) {
+      return social is map &&
+        social.keys().hasAll(['og', 'twitter']) &&
+        social.keys().hasOnly(['og', 'twitter']) &&
+        social.og is map && social.og.size() <= 20 &&
+        social.twitter is map && social.twitter.size() <= 20;
+    }
+
+    function isValidAdvanced(adv) {
+      return adv is map &&
+        adv.keys().hasAll(['lang', 'charset', 'viewport', 'favicon', 'themeColor', 'hreflangCount', 'hasRobotsTxt', 'hasSitemapXml']) &&
+        adv.keys().hasOnly(['lang', 'charset', 'viewport', 'favicon', 'themeColor', 'hreflangCount', 'hasRobotsTxt', 'hasSitemapXml']) &&
+        adv.lang is string && adv.lang.size() <= 100 &&
+        adv.charset is string && adv.charset.size() <= 120 &&
+        adv.viewport is string && adv.viewport.size() <= 300 &&
+        adv.favicon is string && adv.favicon.size() <= 500 &&
+        adv.themeColor is string && adv.themeColor.size() <= 100 &&
+        adv.hreflangCount is int && adv.hreflangCount >= 0 &&
+        (adv.hasRobotsTxt == null || adv.hasRobotsTxt is bool) &&
+        (adv.hasSitemapXml == null || adv.hasSitemapXml is bool);
+    }
+
+    function isValidSeoReport(data) {
+      return data.keys().hasAll([
+          'userId', 'url', 'finalUrl', 'httpStatus', 'responseTimeMs',
+          'htmlSizeBytes', 'redirectCount', 'isHttps', 'title', 'description',
+          'canonical', 'robotsTag', 'xRobotsTag', 'isIndexable', 'headings',
+          'headingCounts', 'links', 'images', 'content', 'schema',
+          'schemaTypes', 'schemaCount', 'schemaErrors', 'social',
+          'advanced', 'isSPA', 'score', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'url', 'finalUrl', 'httpStatus', 'responseTimeMs',
+          'htmlSizeBytes', 'redirectCount', 'isHttps', 'title', 'description',
+          'canonical', 'robotsTag', 'xRobotsTag', 'isIndexable', 'headings',
+          'headingCounts', 'links', 'images', 'content', 'schema',
+          'schemaTypes', 'schemaCount', 'schemaErrors', 'social',
+          'advanced', 'isSPA', 'score', 'createdAt'
+        ]) &&
+        data.userId is string && data.userId.size() <= 128 && data.userId == request.auth.uid &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2048 &&
+        data.finalUrl is string && data.finalUrl.size() >= 1 && data.finalUrl.size() <= 2048 &&
+        data.httpStatus is int && data.httpStatus >= 0 && data.httpStatus <= 999 &&
+        data.responseTimeMs is int && data.responseTimeMs >= 0 && data.responseTimeMs <= 600000 &&
+        data.htmlSizeBytes is int && data.htmlSizeBytes >= 0 && data.htmlSizeBytes <= 50000000 &&
+        data.redirectCount is int && data.redirectCount >= 0 && data.redirectCount <= 20 &&
+        data.isHttps is bool &&
+        data.title is string && data.title.size() <= 1000 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.canonical is string && data.canonical.size() <= 2048 &&
+        data.robotsTag is string && data.robotsTag.size() <= 500 &&
+        data.xRobotsTag is string && data.xRobotsTag.size() <= 500 &&
+        data.isIndexable is bool &&
+        data.headings is list && data.headings.size() <= 100 &&
+        (data.headings.size() == 0 || (data.headings[0] is map && data.headings[0].level is string && data.headings[0].text is string)) &&
+        isValidHeadingCounts(data.headingCounts) &&
+        isValidLinks(data.links) &&
+        isValidImages(data.images) &&
+        isValidContent(data.content) &&
+        data.schema is list && data.schema.size() <= 20 &&
+        (data.schema.size() == 0 || (data.schema[0] is map && data.schema[0].type is string)) &&
+        data.schemaTypes is list && data.schemaTypes.size() <= 30 &&
+        (data.schemaTypes.size() == 0 || data.schemaTypes[0] is string) &&
+        data.schemaCount is int && data.schemaCount >= 0 && data.schemaCount <= 500 &&
+        data.schemaErrors is int && data.schemaErrors >= 0 && data.schemaErrors <= 500 &&
+        isValidSocial(data.social) &&
+        isValidAdvanced(data.advanced) &&
+        data.isSPA is bool &&
+        data.score is int && data.score >= 0 && data.score <= 100 &&
+        data.createdAt == request.time;
+    }
+
+    // Saved SEO Reports — strictly private to owner, immutable once created
     match /reports/{reportId} {
-      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      
-      allow create: if isSignedIn() &&
+
+      allow create: if isVerifiedUser() &&
                     isValidId(reportId) &&
                     isValidSeoReport(incoming());
-                    
-      allow delete: if isSignedIn() &&
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() &&
                     isValidId(reportId) &&
                     existing().userId == request.auth.uid;
-                    
-      // No updates needed for immutable reports, but if needed, we'd add allow update
     }
   }
 }
