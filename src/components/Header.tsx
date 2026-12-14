@@ -41,13 +41,15 @@ export function Header({
           aria-label="Get Calls AI SEO Checker Home"
         >
           {!logoError ? (
-            <img
-              src="/logo.png"
-              alt="Get Calls AI"
-              referrerPolicy="no-referrer"
-              onError={() => setLogoError(true)}
-              className="h-11 w-auto object-contain"
-            />
+            <span className="h-14 overflow-hidden flex items-center">
+              <img
+                src="/logo.png"
+                alt="Get Calls AI"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="h-24 w-auto object-contain"
+              />
+            </span>
           ) : (
             <span className="font-display text-lg font-bold tracking-tight text-slate-900">
               Get Calls AI
