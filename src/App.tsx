@@ -109,8 +109,17 @@ export default function App() {
       await signInWithGoogle();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        setStatusNotice('Google sign-in could not complete. Please allow popups and try again.');
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        return;
+      }
+      if (msg.includes('unauthorized-domain')) {
+        setStatusNotice(
+          `Google sign-in is not enabled for ${window.location.hostname} yet. Add this domain under Authorized domains in Firebase Authentication settings.`
+        );
+      } else if (msg.includes('popup-blocked')) {
+        setStatusNotice('Google sign-in was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setStatusNotice('Google sign-in could not complete. Please try again.');
       }
     }
   };
