@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
@@ -398,6 +399,7 @@ export default function App() {
 
         {!loading && data && breakdown && (
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            {user?.emailVerified && <ScorecardRequest key={data.finalUrl+data.analyzedAt} data={data} user={user} score={breakdown}/>}
             {/* Report Header Bar */}
             <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="min-w-0">
@@ -610,4 +612,82 @@ export default function App() {
       )}
     </div>
   );
+}
+function ScorecardRequest({data,user,score}:{data:SeoData;user:User;score:ReturnType<typeof analyzeSeoScore>}) {
+  const [state,setState]=useState('idle')
+  const fixes=score.actions.filter(a=>a.severity!=='passed')
+  const date=new Date(data.analyzedAt).toLocaleDateString('en-US')
+  const host=getHostname(data.finalUrl)
+  const baseline=JSON.stringify({date,total:score.total,grade:score.grade,categories:score.categories,fixes:fixes.map(a=>[a.title,a.impactPoints,a.howToFix])})
+  function graphic(){
+    const canvas=document.createElement('canvas')
+    canvas.width=1920;canvas.height=1080
+    const c=canvas.getContext('2d')!
+    const mint='#47e2c5'
+    c.fillStyle='#09243b';c.fillRect(0,0,1920,1080)
+    function write(s:string,x:number,y:number,size:number,color='white',width=1700){
+      c.font='bold '+size+'px Arial';c.fillStyle=color;c.fillText(s,x,y,width)
+    }
+    write('GetCalls.ai    /    SEO Scorecard',90,110,50,mint)
+    write(date,1490,110,40)
+    write(host,90,220,70)
+    write(score.total+' / 100    '+score.grade,90,395,106)
+    score.categories.forEach((a,i)=>{
+      const y=510+i*100
+      write(a.id,90,y,36);write(a.score+' / '+a.maxScore,660,y,34,mint)
+      c.fillStyle='#305069';c.fillRect(90,y+20,700,14)
+      c.fillStyle=mint;c.fillRect(90,y+20,700*a.score/a.maxScore,14)
+    })
+    write(fixes.length?'Where to start':'All scorecard checks passed',900,370,54,mint)
+    fixes.slice(0,3).forEach((a,i)=>{
+      write('0'+(i+1)+'    '+a.category,900,475+i*168,32,mint)
+      write(a.title,900,538+i*168,43,'white',925)
+    })
+    write('GetCalls.ai/seo-scorecard/',900,1000,40,mint)
+    const link=document.createElement('a');link.href=canvas.toDataURL();link.download=host+'-scorecard.png';link.click()
+  }
+  return <section className="p-5 bg-teal-50 border-b border-teal-200 text-slate-900">
+    <div className="flex flex-wrap gap-3">
+      <button type="button" className="underline font-semibold" onClick={graphic}>Save score graphic</button>
+      <button type="button" className="underline font-semibold" onClick={()=>window.print()}>Print or save improvement report</button>
+    </div>
+    {createPortal(<div id="seo-print-report" style={{display:'none'}}>
+      <style>{'@media print {body > :not(#seo-print-report) {display:none!important} #seo-print-report {display:block!important;position:absolute;top:0;left:0;width:100%;background:white;color:black;padding:20px;overflow-wrap:anywhere} #seo-print-report article{break-inside:avoid;margin:16px 0} #seo-print-report h1{font-size:24px;font-weight:bold}}'}</style>
+      <h1>GetCalls.ai • Website improvement report</h1>
+      <p>{data.finalUrl} • {date}</p><h1>{score.total}/100 • Grade {score.grade}</h1>
+      {score.categories.map(a=><p key={a.id}>{a.id} — {a.score}/{a.maxScore}</p>)}
+      <h2>30-day action plan</h2>
+      {fixes.length===0 && <p>All scorecard checks passed.</p>}
+      {fixes.map((a,i)=><article key={a.id}><strong>{i+1}. {a.title} ({a.impactPoints} potential points)</strong>
+        <p>{a.summary}</p><p>{a.howToFix}</p></article>)}
+      <p>Address critical issues first. Check each change on your live page. Run the same URL through GetCalls.ai/seo-scorecard/ in 30 days to compare. Points apply to this page and do not guarantee rankings.</p>
+    </div>,document.body)}
+    <details className="mt-4"><summary className="cursor-pointer font-bold text-lg">Request my free report or a YouTube review</summary>
+    {state==='done'? <p role="status">Request received. Bob reviews requests on weekdays. Check your email for follow-up.</p> :
+    <form className="mt-4 grid gap-4" onSubmit={async e=>{
+      e.preventDefault()
+      if(state==='sending')return
+      const params=new URLSearchParams()
+      new FormData(e.currentTarget).forEach((v,k)=>params.set(k,String(v)))
+      setState('sending')
+      try{
+        const res=await fetch('/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params.toString()})
+        if(!res.ok)throw Error()
+        setState('done')
+      }catch{setState('error')}
+    }}>
+      <input type="hidden" name="form-name" value="scorecard-request"/>
+      <input type="hidden" name="baseline" value={baseline}/>
+      <input type="hidden" name="website" value={data.finalUrl}/>
+      <input hidden name="bot-field" tabIndex={-1} autoComplete="off"/>
+      <p>Ask Bob to review {host} privately. You can also volunteer for a public video.</p>
+      <div className="grid gap-3 sm:grid-cols-2">{[['contact','Your name',user.displayName],['company','Company',''],['email','Email',user.email],['phone','Phone (optional)',''],['area','Primary service area','']].map(([n,label,v])=>
+        <label key={n}>{label}<input name={n!} required={n!=='phone'} type={n==='email'?'email':n==='phone'?'tel':'text'} defaultValue={v||''} maxLength={160} className="block w-full rounded border border-slate-300 p-2 bg-white"/></label>)}</div>
+      <label><input type="checkbox" name="video" value="yes"/> I have permission to let Bob feature this business and its website publicly on YouTube. Selection is optional.</label>
+      <label><input type="checkbox" name="recheck" value="yes"/> Please recheck this page in 30 days and follow up by email.</label>
+      <p>We’ll use these details and your scorecard to handle this request. <a className="underline" href="https://getcalls.ai/" target="_blank" rel="noreferrer">GetCalls.ai</a></p>
+      <button disabled={state==='sending'} className="rounded bg-teal-800 text-white font-bold p-3">{state==='sending'?'Submitting…':'Request my free improvement report'}</button>
+      {state==='error'&&<p role="alert">Could not confirm your request. Please try again.</p>}
+    </form>}</details>
+  </section>
 }
